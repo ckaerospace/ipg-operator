@@ -1007,3 +1007,28 @@ select {
     grid-template-columns: 1fr 1fr 1fr;
   }
 }
+
+.paper-body .tbl {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.4em 0 1em;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.paper-body .tbl th,
+.paper-body .tbl td {
+  text-align: left;
+  vertical-align: top;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: break-word;
+}
+.paper-body .tbl thead th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.paper-body .tbl tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+}

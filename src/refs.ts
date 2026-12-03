@@ -95,9 +95,39 @@ export const REFS: RefItem[] = [
     href: "https://doi.org/10.1016/0376-0421(91)90008-R",
     label: "doi:10.1016/0376-0421(91)90008-R",
   },
+  {
+    id: "thesis2022",
+    cite: "Duveneck, K.-H. (2022). Experimental Method for Replicating Aerobraking Conditions in a Plasma Wind Tunnel. Master thesis IRS-21-S-088, Institute of Space Systems (IRS), University of Stuttgart.",
+  },
+  {
+    id: "khasawneh2011",
+    cite: "Al Khasawneh, K., Cai, C. & Liu, H. (2011). Rarefied compressible two-dimensional jet plume impingement on a flat plate. 49th AIAA Aerospace Sciences Meeting, AIAA 2011-761.",
+    href: "https://doi.org/10.2514/6.2011-761",
+    label: "doi:10.2514/6.2011-761",
+  },
+  {
+    id: "massuti2019",
+    cite: "Massuti-Ballester, B. (2019). Aerothermochemistry of High-temperature Materials for Atmospheric Entry. Verlag Dr. Hut.",
+  },
+  {
+    id: "burghaus2022",
+    cite: "Burghaus, H. et al. (2022). Aerothermodynamic characterization of an inductively generated CO2 plasma by laser absorption spectroscopy. AIAA SciTech 2022 Forum, p. 1617.",
+  },
 ];
 
 export const THESIS_REF_IDS = ["cea", "cea2", "cai2007a", "cai2007b", "khasawneh2010", "cai2021fluids"];
+/** Model page: the thesis, the sources its method rests on, and the CEA validation data it used. */
+export const MODEL_REF_IDS = [
+  "thesis2022",
+  "cea",
+  "cea2",
+  "khasawneh2011",
+  "cai2007a",
+  "cai2021fluids",
+  "bird1994",
+  "massuti2019",
+  "burghaus2022",
+];
 export const ADVANCED_REF_IDS = [
   ...THESIS_REF_IDS,
   "billig1967",

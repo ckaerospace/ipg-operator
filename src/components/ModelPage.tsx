@@ -1,26 +1,18 @@
 import { useEffect } from "react";
-import { HINJ_MJ_MAX, HINJ_MJ_MIN, mdotMgLimits, pinjLimits } from "../facility";
+import { FACILITY_META, GASES, HINJ_MJ_MAX, HINJ_MJ_MIN, KNOWN_POINTS } from "../facility";
 import { goLayer } from "../layer";
-import { THESIS_REF_IDS } from "../refs";
+import { MODEL_REF_IDS } from "../refs";
+import { SOLVE_NX, SOLVE_NY } from "../solveBody";
 import { Eq } from "./Eq";
 import { LayerBar } from "./LayerBar";
-import {
-  FigBilinear,
-  FigCeaExit,
-  FigGrid,
-  FigMap,
-  FigQuad,
-  FigSlit,
-  FigStation,
-} from "./ModelFigs";
+import { FigCeaExit, FigMap, FigSlit } from "./ModelFigs";
 import { BugReportLink, RefsList } from "./RefsList";
 
-const IPG6_PINJ = pinjLimits("IPG6-S");
-const IPG6_MDOT = mdotMgLimits("IPG6-S");
-const IPG4_PINJ = pinjLimits("IPG4");
-const IPG4_MDOT = mdotMgLimits("IPG4");
-const IPG3_PINJ = pinjLimits("IPG3");
-const IPG3_MDOT = mdotMgLimits("IPG3");
+const IPG6 = FACILITY_META["IPG6-S"];
+const HEO2_LABEL = GASES.find((g) => g.id === "HeO2")?.label ?? "He/O2";
+const THESIS_POINTS = KNOWN_POINTS.filter((k) => k.facility === "IPG6-S" && k.hinj != null)
+  .map((k) => k.hinj)
+  .join(", ");
 
 export function ModelPage() {
   useEffect(() => {
@@ -44,262 +36,430 @@ export function ModelPage() {
         <LayerBar current="manual" />
       </div>
       <article className="paper-body">
-        <h1>Methods</h1>
+        <h1>Thesis model</h1>
         <p className="lede">
-          Short note on the calculations this Thesis-only PWA actually runs. The jet is the collisionless
-          Khasawneh–Cai 2-D planar map from a frozen NASA CEA exit. Model is a page link, not a solve chip, and is not
-          itself a solver. Chemistry is remote NASA CEA. This PWA does not reimplement CEA, Navier–Stokes, or DSMC.
-          Operator chrome is <span className="mono">Plasma wind tunnel · {"{generator}"}</span>.
+          This app implements the modelling method of the master thesis <i>Experimental Method for Replicating
+          Aerobraking Conditions in a Plasma Wind Tunnel</i> (K.-H. Duveneck, IRS-21-S-088, Institute of Space Systems,
+          University of Stuttgart, May 2022). This page summarises the thesis question and method, shows how the app
+          computes them, and lists what the model leaves out.
         </p>
 
-        <h2>1. Operator inputs</h2>
+        <h2>1. The question</h2>
         <p>
-          Generator (IPG6-S, IPG4, IPG3, or Custom Dc / Dt / De) and gas fix the nozzle and the mixture sent to CEA.
-          Named gases are O2, CO2, N2, Air, HeO2, and Ar. Custom gas is a mole mix of O2, N2, CO2, He, and Ar — not a
-          new solver. Custom diameters are 1–499&nbsp;mm; empty numeric drafts revert on blur and do not become 0.
-          Custom Dt picks the ṁ / pinj family: ≥70&nbsp;mm IPG3-like, ≥45&nbsp;mm IPG4-like, else IPG6-S. Custom IPG
-          posts the same <span className="mono">d_c_mm</span> / <span className="mono">d_t_mm</span> /{" "}
-          <span className="mono">d_e_mm</span> and <span className="mono">nozzle_name: &quot;custom&quot;</span> as the
-          named generators’ geometry fields. Custom mix is the same CEA <span className="mono">mixture</span> object as
-          a named gas.
+          ESA’s EnVision probe will lower its Venus orbit by aerobraking through the upper atmosphere, where atomic
+          oxygen (AO) is present. AO oxidises the outer layer of multi-layer insulation (MLI) and changes its optical
+          properties, so the MLI has to be tested on the ground first. The thesis asks which inductive plasma generator
+          operating point, and which position in the vacuum chamber behind it, can reproduce the aerobraking exposure
+          for those material tests. It also asks which flight parameters a plasma wind tunnel can match and which it
+          cannot.
         </p>
         <p>
-          A point is chamber pressure <i>p</i>
-          <sub>inj</sub> plus mass flow ṁ (generator mode), or the same <i>p</i>
-          <sub>inj</sub> with assigned specific enthalpy <i>h</i>
-          <sub>inj</sub>. <i>h</i>
-          <sub>inj</sub> is local/CEA specific enthalpy, not a cavity-calorimeter bulk measurement. IPG3/IPG4 show ṁ
-          in g/s; the request still sends <span className="mono">mdot_mg_s</span>. IPG3 has no throat; recovered ṁ is
-          approximate. Setup sliders clamp <i>p</i>
-          <sub>inj</sub> and ṁ by family — IPG6-S {IPG6_PINJ.min}–{IPG6_PINJ.max}&nbsp;Pa and {IPG6_MDOT.min}–
-          {IPG6_MDOT.max}&nbsp;mg/s; IPG4 {IPG4_PINJ.min}–{IPG4_PINJ.max}&nbsp;Pa and {IPG4_MDOT.min / 1000}–
-          {IPG4_MDOT.max / 1000}&nbsp;g/s; IPG3 {IPG3_PINJ.min}–{IPG3_PINJ.max}&nbsp;Pa and {IPG3_MDOT.min / 1000}–
-          {IPG3_MDOT.max / 1000}&nbsp;g/s. Assigned <i>h</i>
-          <sub>inj</sub> is {HINJ_MJ_MIN}–{HINJ_MJ_MAX}&nbsp;MJ/kg (linear). The pinj slider is logarithmic so
-          100&nbsp;Pa stays hittable on IPG6-S. These are PWA editor ranges, not facility hardware ratings.
+          The thesis is a modelling and literature study. When it was written, the plume of the chosen generator,
+          IPG6-S, had not been characterised experimentally. The model predicts the test environment so that this
+          characterisation and the later material tests can be planned. It is not a record of measurements.
         </p>
 
-        <h2>2. Remote CEA, frozen exit</h2>
+        <h2>2. What aerobraking at Venus imposes</h2>
+        <p>Thesis chapter 3 derives the flight environment from the EnVision orbit and the Venus atmosphere:</p>
+        <table className="tbl">
+          <tbody>
+            <tr>
+              <th>Perigee speed</th>
+              <td>about 10&nbsp;km/s (vis-viva, perigee about 250&nbsp;km after orbit insertion)</td>
+            </tr>
+            <tr>
+              <th>Heat-flux limit</th>
+              <td>7&nbsp;kW/m² on spacecraft surfaces (ESA)</td>
+            </tr>
+            <tr>
+              <th>Lowest altitude</th>
+              <td>
+                about 135&nbsp;km, where ½&nbsp;ρ<sub>∞</sub>U<sub>∞</sub>³ reaches the limit (ρ<sub>∞</sub> ≈
+                1.4×10<sup>−8</sup>&nbsp;kg/m³), close to Magellan’s 120–140&nbsp;km
+              </td>
+            </tr>
+            <tr>
+              <th>Flow regime</th>
+              <td>
+                Kn &gt; 1 for <i>L</i> = 3.5&nbsp;m: transitional at 135–145&nbsp;km, free-molecular (Kn &gt; 10) above
+              </td>
+            </tr>
+            <tr>
+              <th>Gas at the surface</th>
+              <td>free-stream composition (“as-is” flow); no shock-layer chemistry at these Knudsen numbers</td>
+            </tr>
+            <tr>
+              <th>AO fluence</th>
+              <td>5×10<sup>21</sup>&nbsp;cm<sup>−2</sup> including margins (ESA)</td>
+            </tr>
+            <tr>
+              <th>AO impact energy</th>
+              <td>about 8.3&nbsp;eV at 10&nbsp;km/s</td>
+            </tr>
+          </tbody>
+        </table>
         <p>
-          Equilibrium composition and rocket stations come from NASA CEA. This app does not reimplement CEA. Generator
-          mode inverts ṁ + <i>p</i>
-          <sub>inj</sub> for a consistent <i>h</i>
-          <sub>inj</sub>; assigned-enthalpy mode uses the typed <i>h</i>
-          <sub>inj</sub>. The frozen exit that seeds the jet is
+          In free-molecular flow the surface heat flux approaches the free-stream kinetic energy flux, and each particle
+          hits the surface with the vehicle speed:
         </p>
-        <Eq math={"T_0,\\; U_0,\\; n_0,\\; R,\\; \\mathrm{MW},\\; x_i"} num="(1)" />
+        <Eq math={"\\dot q_\\infty=\\tfrac12\\,\\rho_\\infty U_\\infty^{3},\\qquad E_\\mathrm{kin}=\\tfrac12\\, m\\, U_\\infty^{2}"} num="(1)" />
         <p>
-          <b>
-            T0 is the nozzle-exit translational temperature, not the chamber temperature
-          </b>
-          . U0 is the frozen exit bulk speed (m/s). n0 is the frozen exit number density (m<sup>−3</sup>) — the same{" "}
-          <i>n</i>
-          <sub>0</sub> the <i>n</i>/<i>n</i>
-          <sub>0</sub> field is normalized to. R is the specific gas constant (J/(kg·K)). After a solve the header
-          strip also shows n0 and coupled generator power ṁ <i>h</i>
-          <sub>inj</sub>, not chamber pressure.
+          ESA’s fluence and heat-flux values come from its statement of work for the EnVision MLI tests, as cited in the
+          thesis. The thesis adds a test-time goal of at most three hours, which needs an AO flux of at least
+          4.63×10<sup>17</sup>&nbsp;cm<sup>−2</sup>s<sup>−1</sup>:
+        </p>
+        <Eq math={"t=\\dfrac{\\Phi_\\mathrm{O}}{\\Gamma_\\mathrm{O}},\\qquad \\Phi_\\mathrm{O}=5\\times10^{21}\\ \\mathrm{cm^{-2}}"} num="(2)" />
+
+        <h2>3. What a plasma wind tunnel can match</h2>
+        <p>
+          The thesis keeps AO as the test species. Heavier CO and CO<sub>2</sub> would hit harder in flight, but they
+          would lower the jet speed in a tunnel. Charged particles are absent in flight, so the tunnel should not add
+          them. The result of the thesis, parameter by parameter:
+        </p>
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Flight</th>
+              <th>IPG6-S, thesis prediction</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>AO fluence</th>
+              <td>5×10<sup>21</sup>&nbsp;cm<sup>−2</sup></td>
+              <td>reachable in a reasonable test time</td>
+            </tr>
+            <tr>
+              <th>Heat flux</th>
+              <td>≤ 7&nbsp;kW/m²</td>
+              <td>respected at suitable distances</td>
+            </tr>
+            <tr>
+              <th>Regime</th>
+              <td>Kn &gt; 1</td>
+              <td>transitional to free-molecular in the chamber</td>
+            </tr>
+            <tr>
+              <th>Ions</th>
+              <td>none</td>
+              <td>avoidable at equilibrium</td>
+            </tr>
+            <tr>
+              <th>AO energy</th>
+              <td>about 8.3&nbsp;eV</td>
+              <td>not matched: up to about 2&nbsp;eV with O<sub>2</sub>, 3.8&nbsp;eV with He/O<sub>2</sub></td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          So the method replicates dose (fluence) within the thermal limit in the right flow regime, with clean AO. It
+          does not replicate impact energy. That gap may make a test underestimate the chemical effect of AO even when
+          the fluence is right.
+        </p>
+        <p>
+          IPG6-S was chosen because it runs at low mass flow and low pressure, and because an inductive source has no
+          electrodes to erode and contaminate the flow. Its geometry is <i>D</i>
+          <sub>c</sub> = {IPG6.dc}&nbsp;mm, <i>D</i>
+          <sub>t</sub> = {IPG6.dt}&nbsp;mm, <i>D</i>
+          <sub>e</sub> = {IPG6.de}&nbsp;mm (de Laval nozzle). The baseline working gas is pure O<sub>2</sub>. CO
+          <sub>2</sub> would add recombination heating and could deposit carbon on sensors and samples.
+        </p>
+
+        <h2>4. Method, step 1: the generator as a CEA rocket chamber</h2>
+        <p>
+          NASA CEA’s rocket problem treats the generator as a plenum of hot gas with assigned specific enthalpy{" "}
+          <i>h</i>
+          <sub>inj</sub> and pressure <i>p</i>
+          <sub>inj</sub>, expanding at chemical equilibrium through a choked throat to the nozzle exit (thesis 4.3.1).
+          CEA returns composition, temperature, pressure and density at chamber, throat and exit. Choking fixes the mass
+          flow for every (<i>h</i>
+          <sub>inj</sub>, <i>p</i>
+          <sub>inj</sub>) pair:
+        </p>
+        <Eq math={"\\dot m=\\rho_t\\, u_t\\, A_t,\\qquad M_t=1"} num="(3)" />
+        <p>
+          Read the other way round, measured ṁ and <i>p</i>
+          <sub>inj</sub> give <i>h</i>
+          <sub>inj</sub> and the equilibrium composition. That is how the thesis turns facility readings into an
+          operating point. Sweeping <i>h</i>
+          <sub>inj</sub> and <i>p</i>
+          <sub>inj</sub> gives the characteristics field (thesis Fig. 5.1). For pure O<sub>2</sub> in IPG6-S its ṁ
+          isolines kink at about 2, 21 and 28&nbsp;MJ/kg: dissociation runs from about 2 to 21&nbsp;MJ/kg and
+          ionisation starts near 28&nbsp;MJ/kg.
         </p>
         <FigCeaExit />
+        <p>
+          The thesis checked this step against literature data for the larger IPG3 (O<sub>2</sub>, operating points
+          O#01 and O#02 of Massuti-Ballester) and IPG4 (CO<sub>2</sub>, Burghaus et al.). Its conclusion: CEA is a good
+          first approximation of the generator’s specific enthalpy. It cannot model the non-equilibrium flow of a real
+          plasma generator and may underestimate dissociated and charged fractions.
+        </p>
 
-        <h2>3. Planar collisionless jet</h2>
+        <h2>5. Method, step 2: collisionless jet into the chamber</h2>
         <p>
-          Every solve sends <span className="mono">plume_mode: &quot;collisionless&quot;</span> and omits{" "}
-          <span className="mono">p_tank_Pa</span>. The kernel is the Khasawneh–Cai <b>2-D planar</b> free-molecular map
-          from that frozen exit. The round IPG exit is applied as a slit of half-height
+          At low pressure and mass flow the IPG6-S exit flow is transitional to free-molecular, so the thesis treats the
+          expansion into the vacuum chamber as collisionless (thesis 4.3.2). It uses the kinetic-theory solution of
+          Khasawneh, Cai and Liu for a 2-D planar jet from a slit. The exit state from CEA is a drifting Maxwellian at
+          temperature <i>T</i>
+          <sub>0</sub>, speed <i>U</i>
+          <sub>0</sub> and number density <i>n</i>
+          <sub>0</sub>. The round IPG exit is applied as a slit of half-height
         </p>
-        <Eq math={"H = D_e/2"} num="(2)" />
-        <p>
-          The speed ratio and the two lip angles (atan2 so X → 0<sup>+</sup> is defined) are
-        </p>
-        <Eq math={"S_0 = \\dfrac{U_0}{\\sqrt{2RT_0}}"} num="(3)" />
+        <Eq math={"H=D_e/2"} num="(4)" />
+        <p>with speed ratio and lip angles</p>
+        <Eq math={"S_0=\\dfrac{U_0}{\\sqrt{2RT_0}}"} num="(5)" />
         <Eq
           math={
             "\\begin{aligned}\\theta_1 &= \\operatorname{atan2}(Y-H,\\,X),\\\\ \\theta_2 &= \\operatorname{atan2}(Y+H,\\,X)\\end{aligned}"
           }
-          num="(4)"
+          num="(6)"
         />
         <FigSlit />
-
-        <h2>4. Fluids 2021 integrands</h2>
         <p>
-          Where thesis typesetting of the expanded moments is easy to mis-copy (√π versus π), the chemistry API stores
-          the Cai &amp; Cai, Fluids 6(7) 250 (2021) A(t), B(t), C(t) form with t = S0 cos θ:
+          Density, velocity and temperature at any point (<i>X</i>, <i>Y</i>) are moments over [θ<sub>1</sub>, θ
+          <sub>2</sub>]. The chemistry API evaluates the thesis Eqs. (4.2)–(4.5) in the regrouped integrand form of Cai
+          &amp; Cai (2021), with <i>t</i> = <i>S</i>
+          <sub>0</sub> cos θ:
         </p>
         <Eq
           math={
-            "A(t)=1+\\sqrt{\\pi}\\, t\\, e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]"
-          }
-          num="(5)"
-        />
-        <Eq
-          math={
-            "B(t)=t+\\sqrt{\\pi}\\Bigl(\\tfrac12+t^{2}\\Bigr)e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]"
-          }
-          num="(6)"
-        />
-        <Eq
-          math={
-            "C(t)=\\tfrac34+\\tfrac12 t^{2}+\\sqrt{\\pi}\\Bigl(t+\\tfrac12 t^{3}\\Bigr)e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]"
+            "\\begin{aligned}A(t)&=1+\\sqrt{\\pi}\\, t\\, e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]\\\\ B(t)&=t+\\sqrt{\\pi}\\bigl(\\tfrac12+t^{2}\\bigr)e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]\\\\ C(t)&=\\tfrac34+\\tfrac12 t^{2}\\\\ &\\quad+\\sqrt{\\pi}\\bigl(t+\\tfrac12 t^{3}\\bigr)e^{t^{2}}\\bigl[1+\\operatorname{erf}(t)\\bigr]\\end{aligned}"
           }
           num="(7)"
         />
-        <p>
-          Each integrand is multiplied by e<sup>−S0²</sup> up front so every term stays bounded:
-        </p>
-        <Eq math={"I=e^{-S_0^{2}}\\times\\{A,\\,B,\\,C\\},\\qquad t=S_0\\cos\\theta"} num="(8)" />
-        <p>
-          Equivalently the API evaluates the overflow-safe weight{" "}
-          <Eq math={"w(\\theta)=e^{-S_0^{2}\\sin^{2}\\theta}\\bigl[1+\\operatorname{erf}(S_0\\cos\\theta)\\bigr]"} display={false} />{" "}
-          and forms IA = e<sup>−S0²</sup> + √π t w, and likewise for IB and IC. Moments on [θ1, θ2] are
-        </p>
-        <Eq math={"\\dfrac{n}{n_0}=\\dfrac{1}{2\\pi}\\int_{\\theta_1}^{\\theta_2} I_A\\,d\\theta"} num="(9)" />
+        <Eq math={"\\dfrac{n}{n_0}=\\dfrac{e^{-S_0^{2}}}{2\\pi}\\int_{\\theta_1}^{\\theta_2} A\\,d\\theta"} num="(8)" />
         <Eq
           math={
-            "\\dfrac{U}{\\sqrt{2RT_0}}=\\dfrac{n_0}{n}\\,\\dfrac{1}{2\\pi}\\int_{\\theta_1}^{\\theta_2} I_B\\cos\\theta\\,d\\theta"
+            "\\dfrac{U}{\\sqrt{2RT_0}}=\\dfrac{n_0}{n}\\,\\dfrac{e^{-S_0^{2}}}{2\\pi}\\int_{\\theta_1}^{\\theta_2} B\\cos\\theta\\,d\\theta"
+          }
+          num="(9)"
+        />
+        <Eq
+          math={
+            "\\begin{aligned}\\dfrac{V}{\\sqrt{2RT_0}}&=\\dfrac{n_0}{n}\\,\\dfrac{\\gamma_3(\\theta_1)-\\gamma_3(\\theta_2)}{4\\sqrt{\\pi}},\\\\ \\gamma_3(\\theta)&=e^{-S_0^{2}\\sin^{2}\\theta}\\cos\\theta\\\\ &\\quad\\times\\bigl[1+\\operatorname{erf}(S_0\\cos\\theta)\\bigr]\\end{aligned}"
           }
           num="(10)"
         />
-        <p>
-          Transverse velocity uses the closed γ3 form rather than ∫ IB sin θ:
-        </p>
         <Eq
           math={
-            "\\gamma_3(\\theta)=e^{-S_0^{2}\\sin^{2}\\theta}\\cos\\theta\\bigl[1+\\operatorname{erf}(S_0\\cos\\theta)\\bigr]"
+            "\\dfrac{T}{T_0}=\\dfrac{2}{3}\\,\\dfrac{n_0}{n}\\,\\dfrac{e^{-S_0^{2}}}{\\pi}\\int_{\\theta_1}^{\\theta_2} C\\,d\\theta-\\dfrac{U^{2}+V^{2}}{3RT_0}"
           }
           num="(11)"
         />
+        <p>
+          The factor e<sup>−S0²</sup> is applied inside the integrand so every term stays bounded. The integrals use
+          Gauss–Legendre quadrature, and <i>T</i>/<i>T</i>
+          <sub>0</sub> is clipped at 0. The thesis checked its implementation against a published case of Cai and Boyd
+          (thesis Fig. 4.8). It then used the centreline (<i>Y</i> = 0) for its parametric study and noted that the 2-D
+          field also locates test positions off the axis.
+        </p>
+
+        <h2>6. Thesis results</h2>
+        <p>
+          <b>Pure O</b>
+          <sub>
+            <b>2</b>
+          </sub>
+          <b>.</b> Three operating points at <i>p</i>
+          <sub>inj</sub> = 100&nbsp;Pa and <i>h</i>
+          <sub>inj</sub> = 15, 23 and 30&nbsp;MJ/kg. Along the centreline the chamber flow is transitional to
+          free-molecular, and the free-molecular boundary moves toward the nozzle as enthalpy rises. The ESA fluence is
+          reachable in a reasonable time. At 1&nbsp;m from the exit the 7&nbsp;kW/m² limit is not reached below
+          30&nbsp;MJ/kg. Because the fluence is reached quickly at the heat-flux limit, the thesis suggests diluting the
+          AO to test longer at the same flux limits. AO energy stays at about 2&nbsp;eV or below.
+        </p>
+        <p>
+          <b>He/O</b>
+          <sub>
+            <b>2</b>
+          </sub>
+          <b>.</b> Helium is inert and light, so it raises the exit speed, the same principle as hydrogen-rich rocket
+          combustion. At 55&nbsp;% O<sub>2</sub> / 45&nbsp;% He by mass and <i>h</i>
+          <sub>inj</sub> = 34&nbsp;MJ/kg, the 180-minute fluence line and the 7&nbsp;kW/m² line nearly coincide. AO
+          energy reaches about 3.8&nbsp;eV without charged particles, assuming equilibrium and equal particle speeds.
+        </p>
+        <p>
+          <b>Catalytic sensor.</b> The thesis assesses a two-sensor probe inspired by Steinbeck’s (P)HLUX concept. It
+          uses two RTDs, one with a low-catalytic and one with a high-catalytic coating for O recombination. The surface
+          heat flux is modelled as kinetic plus thermal plus recombination energy, and a radiative equilibrium gives
+          each surface temperature. The temperature difference between the two sensors measures the AO flux. Emissivity
+          and recombination coefficients are uncertain, so the thesis gives sensitivities and says the probe must be
+          calibrated. For the He/O<sub>2</sub> point the predicted difference is about 9&nbsp;K.
+        </p>
+        <p>
+          <b>Next steps named in the thesis.</b> Find a stable IPG6-S operating point, design and calibrate the sensor,
+          characterise the chamber and validate the model, then expose the material and analyse it without breaking
+          vacuum.
+        </p>
+
+        <h2>7. How the app implements it</h2>
+        <p>
+          <b>Setup.</b> Generator IPG6-S (default), IPG4, IPG3 or Custom <i>D</i>
+          <sub>c</sub>/<i>D</i>
+          <sub>t</sub>/<i>D</i>
+          <sub>e</sub>. Named gases or a Custom mole-fraction mix of O<sub>2</sub>, N<sub>2</sub>, CO<sub>2</sub>, He
+          and Ar. <i>MFC + pinj</i> inverts measured ṁ and <i>p</i>
+          <sub>inj</sub> to <i>h</i>
+          <sub>inj</sub> with repeated CEA calls (the thesis read-back of Eq. 3). <i>Assigned hinj</i> runs a given{" "}
+          <i>h</i>
+          <sub>inj</sub> ({HINJ_MJ_MIN}–{HINJ_MJ_MAX}&nbsp;MJ/kg). Slider ranges are editor limits, not facility
+          ratings. The Known points load the thesis IPG6-S points ({THESIS_POINTS}&nbsp;MJ/kg at 100&nbsp;Pa) and the
+          IPG3 O#01 and IPG4 Burghaus validation points. The live solver does not reproduce the thesis tables exactly,
+          so treat these points as a comparison, not a re-run.
+        </p>
+        <p>
+          The <i>{HEO2_LABEL}</i> preset is by mole and is not the thesis mixture. For the thesis 55/45 mass mix, use
+          Custom with about 0.133 O<sub>2</sub> and 0.867 He by mole.
+        </p>
+        <p>
+          <b>Chemistry.</b> NASA CEA runs remotely in the chemistry API, not in the browser. Every solve uses the
+          equilibrium rocket problem with ions enabled (ions are turned off only if that run fails) and freezes the
+          exit composition into the jet. <i>T</i>
+          <sub>0</sub> is the exit translational temperature, not the chamber temperature. <i>h</i>
+          <sub>inj</sub> is CEA’s local specific enthalpy of the assumed equilibrium state, not a cavity-calorimeter
+          bulk measurement. After a solve the header strip shows <i>h</i>
+          <sub>inj</sub>, <i>n</i>
+          <sub>0</sub>, power ṁ·<i>h</i>
+          <sub>inj</sub>, exit <i>T</i> and <i>U</i>, exit mole fractions <i>x</i>
+          <sub>O</sub> and <i>x</i>
+          <sub>e</sub>, <i>E</i>
+          <sub>O</sub> on the axis at the exit plane, and ṁ.
+        </p>
+        <p>
+          <b>Plume.</b> Every solve requests the collisionless jet of section 5 on a {SOLVE_NX}×{SOLVE_NY} grid, 0–2
+          &nbsp;m downstream and ±1&nbsp;m across. Colour and isolines show one field: <i>T</i>/<i>T</i>
+          <sub>0</sub>, <i>n</i>/<i>n</i>
+          <sub>0</sub>, <i>h</i>
+          <sub>tot</sub>, <i>U</i>, M or <i>E</i>. The full-jet picture mirrors the planar solution about <i>y</i> = 0.
+          It is not an axisymmetric solution. Tapping places a station, a field sample at (<i>x</i>, <i>y</i>) and not
+          a probe body. The station reads these quantities from the grid:
+        </p>
         <Eq
           math={
-            "\\dfrac{V}{\\sqrt{2RT_0}}=\\dfrac{n_0}{n}\\,\\dfrac{1}{4\\sqrt{\\pi}}\\bigl[\\gamma_3(\\theta_1)-\\gamma_3(\\theta_2)\\bigr]"
+            "\\begin{gathered}E=\\tfrac12\\,\\bar m\\,U^{2},\\qquad E_\\mathrm{O}=\\tfrac12\\, m_\\mathrm{O}\\,U^{2},\\\\ e_\\mathrm{th}=\\tfrac32\\, kT\\end{gathered}"
           }
           num="(12)"
         />
+        <Eq math={"p_\\mathrm{ram}=n\\,\\bar m\\,U^{2},\\qquad q_\\mathrm{inc}=\\tfrac12\\, n\\,\\bar m\\,U^{3}"} num="(13)" />
         <Eq
           math={
-            "\\dfrac{T}{T_0}=\\dfrac{2}{3}\\,\\dfrac{n_0}{n}\\,\\dfrac{1}{\\pi}\\int_{\\theta_1}^{\\theta_2} I_C\\,d\\theta-\\dfrac{U^{2}+V^{2}}{3RT_0}"
-          }
-          num="(13)"
-        />
-        <p>
-          Translational T/T0 is clipped at 0. Speed on the grid is{" "}
-          <Eq math={"\\sqrt{U^{2}+V^{2}}"} display={false} />. Frozen total enthalpy on that grid is the API’s{" "}
-          <Eq
-            math={"h_\\mathrm{static}\\approx h_\\mathrm{ref}+(h_\\mathrm{exit}-h_\\mathrm{ref})\\,(T/T_0)"}
-            display={false}
-          />
-          , then <Eq math={"h_\\mathrm{tot}=h_\\mathrm{static}+\\tfrac12(U^{2}+V^{2})"} display={false} /> (J/kg).
-        </p>
-
-        <h2>5. Quadrature and ±y grid</h2>
-        <p>
-          The chemistry API integrates (IA, IB cos θ, IC) with Gauss–Legendre on [θ1, θ2]. Every Thesis solve posts a
-          97×97 plume grid (<span className="mono">nx</span>, <span className="mono">ny</span>; odd, so <i>y</i> = 0
-          is a node). The returned mesh spans both signs of <i>y</i>.
-        </p>
-        <Eq
-          math={
-            "\\theta(\\xi)=\\tfrac12(\\theta_2-\\theta_1)\\xi+\\tfrac12(\\theta_2+\\theta_1),\\quad \\xi\\in[-1,1]"
+            "\\mathrm{Kn}=\\dfrac{\\lambda}{H}=\\dfrac{\\mathrm{Kn}_\\mathrm{exit}}{n/n_0},\\qquad \\lambda=\\dfrac{1}{\\sqrt2\\,\\pi d^{2} n}"
           }
           num="(14)"
         />
-        <FigQuad />
-        <FigGrid />
-
-        <h2>6. Phone field</h2>
+        <Eq
+          math={
+            "\\begin{gathered}h_\\mathrm{tot}\\approx h_\\mathrm{ref}+(h_\\mathrm{exit}-h_\\mathrm{ref})\\,\\dfrac{T}{T_0}+\\tfrac12 U^{2},\\\\ M=\\dfrac{U}{\\sqrt{\\gamma_e R T}}\\end{gathered}"
+          }
+          num="(15)"
+        />
         <p>
-          Color is a bilinear sample of the selected field (T/T0, n/n0, h_tot, U, M, E) on that same{" "}
-          <span className="mono">nx</span>×<span className="mono">ny</span> grid. The map is isotropic (1&nbsp;mm{" "}
-          <i>x</i> = 1&nbsp;mm <i>y</i>) and letterboxes rather than stretching the jet. Faint n/n0 is masked so the
-          far field stays dark. Isolines are marching squares of the same grid, computed on <i>y</i> ≥ 0 and mirrored.
-          Isoline levels are ~10–12 even 1–2–5 steps of the selected field in the current millimetre window (log
-          decades if that window spans more than 10× — 1–2–5 × 10<sup>n</sup> per decade when <i>hi</i>/<i>posLo</i> ≥
-          10, not equal-Δlog<sub>10</sub>). Pinch packs more curves in the visible span of the same bilinear field —
-          not a new CEA solve. The colorbar stays the full-field range.
+          Here <i>U</i> is the local speed √(<i>U</i>²+<i>V</i>²), <i>m̄</i> the mean exit molecular mass, <i>d</i> a
+          mole-weighted hard-sphere diameter of the exit species, and γ<sub>e</sub> the exit isentropic exponent.{" "}
+          <i>q</i>
+          <sub>inc</sub> is the thesis free-stream kinetic energy flux, Eq. (1). It is an incident flux, not a wall
+          heat load. <i>E</i>
+          <sub>O</sub> is the thesis AO energy measure (oxygen-atom mass with the local speed). The app’s Kn uses the
+          slit half-height <i>H</i>. The thesis chamber plots used <i>L</i> = 0.04&nbsp;m = <i>D</i>
+          <sub>e</sub>, so for IPG6-S the app’s Kn is twice the thesis value at the same point.
         </p>
-        <FigBilinear />
         <p>
-          The Plume figure is full phone width at height <span className="mono">min(48vh, 340px)</span>. Pinch (two
-          fingers) zooms about the pinch and pans; one finger stays the station pick. Double-tap or Reset restores the
-          fitted window without moving the station. Ticks and isoline labels reflow on the current window and skip
-          collisions (nozzle and each other). They are not capped at 5. The empty-state line (“Empty nozzle field —
-          Run a point to fill the jet”) shows only when there is no solve. After a solve there is no slogan and no
-          hinj footnote on the Plume tab — those facts stay in this Model.
+          <b>Map.</b> One CEA sweep of <i>h</i>
+          <sub>inj</sub> ({HINJ_MJ_MIN}–{HINJ_MJ_MAX}&nbsp;MJ/kg) at the current <i>p</i>
+          <sub>inj</sub> as reference gives the characteristics field. At fixed <i>h</i>
+          <sub>inj</sub> the composition depends only weakly on pressure, so the app scales the mass flow linearly:
         </p>
-
-        <h2>7. Station</h2>
+        <Eq math={"\\dot m\\approx k(h)\\,p_\\mathrm{inj},\\qquad k(h)=\\dot m(h,p_\\mathrm{ref})/p_\\mathrm{ref}"} num="(16)" />
         <p>
-          A <b>station</b> is a green crosshair at the tap — a field sample at (<i>x</i>, <i>y</i>), not a probe. One
-          finger sets (<i>x</i>, <i>y</i>) from the isotropic map; a pick within about 12 CSS pixels of the axis snaps{" "}
-          <i>y</i> to 0. Two-finger pinch does not move it. Station <i>x</i> and <i>y</i> are typed millimetres in the
-          grid. Empty numeric fields keep a string draft while focused and revert on blur rather than becoming 0.
-        </p>
-        <Eq math={"p_\\mathrm{ram}=n\\, m\\, U^{2},\\qquad q_\\mathrm{inc}=\\tfrac12 n\\, m\\, U^{3}"} num="(15)" />
-        <p>
-          The grid also shows <i>T</i>, n/n0, <i>U</i>, Mach, Kn, E (directed ½ <i>m</i> <i>U</i>² in eV), E_O, e_th
-          (1.5 <i>kT</i>), and h_tot from the bilinear sample at (<i>x</i>, |<i>y</i>|).{" "}
-          <span className="mono">p_ram</span> is in Pa; <span className="mono">q_inc</span> is in W/m². They are
-          incident free-stream fluxes, not plate-face wall loads. When the grid carries E in eV the phone uses the
-          identities 2nE and nUE, which are the same as (15) for E = ½ m U².
-        </p>
-        <FigStation />
-
-        <h2>8. Characteristics map</h2>
-        <p>
-          Map is one hinj sweep at a reference pinj. At fixed hinj, composition and T are only weakly p-dependent, so
-        </p>
-        <Eq math={"\\dot m \\approx k(h)\\, p_\\mathrm{inj}"} num="(16)" />
-        <p>
-          with <Eq math={"k(h)=\\dot m(h,p_\\mathrm{ref})/p_\\mathrm{ref}"} display={false} /> from that sweep (kg/s/Pa
-          on the API column). This PWA does not invent <i>k</i> or a second characteristics call. Extra ṁ and power
-          isolines are 1–2–5 traces of the same identity in the current Map window (~12–16 in that span; pinch fills
-          the window). Coupled power on a dashed isoline is ṁ <i>h</i>
-          <sub>inj</sub>. The hinj axis is the characteristics sweep <span className="mono">hinj_min</span>–
-          <span className="mono">hinj_max</span> ({HINJ_MJ_MIN}–{HINJ_MJ_MAX}&nbsp;MJ/kg, <span className="mono">n_h</span>{" "}
-          = 29). Map <span className="mono">axesView</span> is <i>p</i> from 0 to{" "}
-          <span className="mono">pinjLimits(family).max</span> (IPG6-S 0–{pinjLimits("IPG6-S").max}&nbsp;Pa, IPG4 0–
-          {pinjLimits("IPG4").max}&nbsp;Pa, IPG3 0–{pinjLimits("IPG3").max}&nbsp;Pa). Setup sliders use{" "}
-          <span className="mono">pinjLimits</span> min–max (IPG6-S {IPG6_PINJ.min}–{IPG6_PINJ.max}&nbsp;Pa, IPG4{" "}
-          {IPG4_PINJ.min}–{IPG4_PINJ.max}&nbsp;Pa, IPG3 {IPG3_PINJ.min}–{IPG3_PINJ.max}&nbsp;Pa). Those are not the
-          same. Zoom-out cannot exceed that fitted box. Chamber <i>p</i>
-          <sub>inj</sub> is shown in Pa. If the wider hinj sweep fails, Map retries{" "}
-          <span className="mono">{"{ n_h: 13 }"}</span> without <span className="mono">hinj_min</span>/
-          <span className="mono">hinj_max</span> — not a stored previous request. The composition plot does not zoom.
+          Solid lines are constant ṁ and dashed lines constant ṁ·<i>h</i>
+          <sub>inj</sub>. Kinks returned by the sweep are marked, and the plot below shows chamber composition against{" "}
+          <i>h</i>
+          <sub>inj</sub>, the analogue of thesis Figs. 5.1 and 5.2. <i>Run this point</i> solves the picked (
+          <i>p</i>
+          <sub>inj</sub>, <i>h</i>
+          <sub>inj</sub>) in assigned-enthalpy mode.
         </p>
         <FigMap />
 
-        <h2>9. What this PWA does not compute</h2>
+        <h2>8. Thesis test metrics from a station</h2>
+        <p>
+          The app does not compute AO flux or time to fluence. With the frozen exit composition they follow from the
+          station and the header strip:
+        </p>
+        <Eq
+          math={
+            "\\begin{gathered}\\Gamma_\\mathrm{O}=x_\\mathrm{O}\\,\\dfrac{n}{n_0}\\,n_0\\,U,\\\\ t=\\dfrac{5\\times10^{21}\\ \\mathrm{cm^{-2}}}{\\Gamma_\\mathrm{O}}\\end{gathered}"
+          }
+          num="(17)"
+        />
+        <p>
+          Convert Γ<sub>O</sub> from m<sup>−2</sup>s<sup>−1</sup> to cm<sup>−2</sup>s<sup>−1</sup> by dividing by 10
+          <sup>4</sup>. When comparing with the 7&nbsp;kW/m² limit, note that <i>q</i>
+          <sub>inc</sub> is only the kinetic part of the thesis surface heat flux. Thermal energy and recombination add
+          to it.
+        </p>
+
+        <h2>9. Beyond the thesis, and not in this build</h2>
         <ul>
-          <li>No CEA, Navier–Stokes, or DSMC integration in the browser.</li>
-          <li>The plume kernel is 2-D planar plus a display mirror — not an axisymmetric or 3-D solve.</li>
           <li>
-            <i>h</i>
-            <sub>inj</sub> is local/CEA, not cavity-calorimeter bulk.
+            Added beyond the thesis: live ṁ + <i>p</i>
+            <sub>inj</sub> inversion, Custom geometry and gas mixes, a station anywhere in the 2-D field, and the Map
+            shortcut of Eq. (16).
           </li>
-          <li>Custom mix: positive mole fractions normalize to 1 on Run; zeros are omitted.</li>
           <li>
-            No tank pressure, freeze switch, or calorimeter body. Every solve still posts{" "}
-            <span className="mono">plume_mode: &quot;collisionless&quot;</span> and omits{" "}
-            <span className="mono">p_tank_Pa</span> and probe fields.
+            The chemistry API also has an automatic mode. It switches to a sudden-freeze closure when Kn
+            <sub>exit</sub> = λ/<i>H</i> &lt; 0.05 and draws a Crist/Addy Mach-disk overlay only when{" "}
+            <span className="mono">shock_applied</span> is true. The freeze is an engineering closure, not a
+            Navier–Stokes or DSMC solution. This build never requests it: every solve is collisionless, with no tank
+            back-pressure and no probe body, so no shocks are drawn.
+          </li>
+          <li>
+            Not computed: AO flux and time to fluence, total wall heat flux with thermal and catalytic terms, surface
+            equilibrium temperature, and the sensor Δ<i>T</i>.
           </li>
         </ul>
 
-        <h2>10. Copy link</h2>
-        <p>
-          Setup encodes the current point. Always: <span className="mono">layer, facility, gas, mode, pinj, plume</span>
-          . <span className="mono">layer</span> is <span className="mono">thesis</span> and{" "}
-          <span className="mono">plume</span> is <span className="mono">collisionless</span>.{" "}
-          <span className="mono">mdot</span> only in generator mode; <span className="mono">hinj</span> only in
-          enthalpy mode. <span className="mono">mix</span> only for custom gas.{" "}
-          <span className="mono">facility=Custom</span> selects Custom IPG; Dc / Dt / De millimetres are not in the
-          URL. Opening that Custom link uses <span className="mono">FACILITY_META.Custom</span> diameters (37 / 20 /
-          40&nbsp;mm), not the session that produced the link. Named IPG diameters are not in the URL either; they
-          come from the table. <span className="mono">probe_x</span> and <span className="mono">probe_y</span>{" "}
-          (metres) when a station is placed. Opening that URL applies the fields and does not auto-Run unless{" "}
-          <span className="mono">run=1</span>.
-        </p>
+        <h2>10. Limits and assumptions</h2>
+        <ul>
+          <li>
+            Chemical equilibrium in chamber and nozzle. A real inductive plasma is not in equilibrium, and CEA may
+            underestimate dissociation and ionisation.
+          </li>
+          <li>The exit composition is frozen. The jet has no chemistry and no recombination.</li>
+          <li>
+            Collisionless jet: no collisions, no back-pressure, no shocks. It needs a rarefied exit. The IPG3 and IPG4
+            points are near-continuum at the exit (station Kn there is far below 0.05), so their plume is outside the
+            model. The thesis used them only to check CEA’s enthalpy.
+          </li>
+          <li>
+            A planar slit stands in for a round nozzle. On the axis the planar density falls roughly as 1/<i>x</i>,
+            while a round jet falls faster, closer to 1/<i>x</i>². Far-field <i>n</i>, AO flux and <i>q</i>
+            <sub>inc</sub> are therefore likely too high for the real nozzle.
+          </li>
+          <li>
+            The exit is uniform at <i>T</i>
+            <sub>0</sub>, <i>U</i>
+            <sub>0</sub>, <i>n</i>
+            <sub>0</sub>, with no boundary layer or lip effects.
+          </li>
+          <li>
+            Power is ṁ·<i>h</i>
+            <sub>inj</sub>, the enthalpy carried by the flow, not anode power. Coupling efficiency is not modelled. For
+            CO<sub>2</sub>, CEA’s absolute <i>h</i>
+            <sub>inj</sub> starts from a negative reference (about −8.9&nbsp;MJ/kg at room temperature, thesis 4.3.1), so
+            ṁ·<i>h</i>
+            <sub>inj</sub> is smaller than the enthalpy actually added.
+          </li>
+          <li>
+            Neither the thesis model nor this app has been validated against IPG6-S plume measurements. The equations
+            follow the published solution, but the facility data to test them against did not exist when the thesis
+            was written.
+          </li>
+        </ul>
 
         <h2>11. References</h2>
-        <RefsList ids={THESIS_REF_IDS} />
+        <RefsList ids={MODEL_REF_IDS} />
         <p className="paper-foot">
           Plasma wind tunnel returns to Setup. Plume (i) links here as Model. <BugReportLink />
         </p>
