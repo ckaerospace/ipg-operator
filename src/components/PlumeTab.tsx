@@ -16,6 +16,7 @@ import { fmt, fmtFixed, fmtHeatFlux, fmtPa } from "../format";
 import { clampDiskXm, clampProbeYm } from "../physics";
 import { THESIS_REF_IDS } from "../refs";
 import type { FieldId, SolveResponse } from "../types";
+import { ceaWaitText } from "../wait";
 import { DraftNumber } from "./DraftNumber";
 import { BugReportLink, ManualLink, RefsList } from "./RefsList";
 
@@ -32,7 +33,8 @@ type Props = {
   visible: boolean;
   solve: SolveResponse | null;
   running: boolean;
-  waking: boolean;
+  healthOk: boolean;
+  elapsedS: number;
   dc: number;
   dt: number;
   de: number;
@@ -46,7 +48,8 @@ export function PlumeTab({
   visible,
   solve,
   running,
-  waking,
+  healthOk,
+  elapsedS,
   dc,
   dt,
   de,
@@ -286,7 +289,7 @@ export function PlumeTab({
         </button>
       </div>
       {running && (
-        <div className="plume-status">{waking ? "waking chemistry server" : "Solving…"}</div>
+        <div className="plume-status">{ceaWaitText(healthOk, elapsedS)}</div>
       )}
       <div className="plume-slot">
         <div className="plume-wrap" ref={wrapRef}>

@@ -15,12 +15,14 @@ import type { AxisFamily } from "../facility";
 import { fmtMdot, fmtPinjPa, fmtPower, moleLabel } from "../format";
 import { cssPoint, pairStats, PlotTouch, wheelScale } from "../gestures/plotTouch";
 import type { CharacteristicsResponse } from "../types";
+import { ceaWaitText } from "../wait";
 
 type Props = {
   visible: boolean;
   status: "idle" | "loading" | "ready" | "updating" | "error";
   error: string | null;
-  waking: boolean;
+  healthOk: boolean;
+  elapsedS: number;
   ch: CharacteristicsResponse | null;
   family: AxisFamily;
   facility: string;
@@ -33,7 +35,8 @@ export function MapTab({
   visible,
   status,
   error,
-  waking,
+  healthOk,
+  elapsedS,
   ch,
   family,
   facility,
@@ -248,14 +251,14 @@ export function MapTab({
     return (
       <div className="center-msg">
         <div className="spin" />
-        {waking ? "waking chemistry server" : "Loading characteristics…"}
+        {ceaWaitText(healthOk, elapsedS)}
       </div>
     );
   }
   if (status === "error") {
     return (
       <div className="center-msg">
-        {waking ? "waking chemistry server" : error || "Characteristics failed"}
+        {error || "Characteristics failed"}
       </div>
     );
   }
@@ -263,7 +266,7 @@ export function MapTab({
     return (
       <div className="center-msg">
         <div className="spin" />
-        {waking ? "waking chemistry server" : "Loading characteristics…"}
+        {ceaWaitText(healthOk, elapsedS)}
       </div>
     );
   }

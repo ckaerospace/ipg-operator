@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, postCharacteristics, postSolve } from "./api";
+import { isMissingEndpoint, isTransientWakeError, postCharacteristics, postSolve } from "./api";
 import { MapTab } from "./components/MapTab";
 import { PlumeTab } from "./components/PlumeTab";
 import { SetupTab } from "./components/SetupTab";
+import { WaitBar } from "./components/WaitBar";
+import { useCeaWait } from "./useCeaWait";
 import {
   axisFamily,
   clampHinj,
@@ -98,12 +100,12 @@ export default function App() {
   const [stationX, setStationX] = useState<number | null>(boot.stationX);
   const [stationY, setStationY] = useState(boot.stationY);
   const [running, setRunning] = useState(false);
-  const [waking, setWaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [solve, setSolve] = useState<SolveResponse | null>(null);
 
   const [mapStatus, setMapStatus] = useState<"idle" | "loading" | "ready" | "updating" | "error">("idle");
-  const [mapWake, setMapWake] = useState(false);
+  const ceaWaitActive = running || mapStatus === "loading";
+  const ceaWait = useCeaWait(ceaWaitActive);
   const [mapErr, setMapErr] = useState<string | null>(null);
   const [ch, setCh] = useState<CharacteristicsResponse | null>(null);
   const [mapKey, setMapKey] = useState<string | null>(null);
@@ -157,7 +159,6 @@ export default function App() {
       const h = override?.hinj ?? hinj;
       const md = override?.mdot ?? mdotMg;
       setRunning(true);
-      setWaking(false);
       setError(null);
       try {
         const res = await postSolve(
@@ -174,7 +175,6 @@ export default function App() {
             hinj_MJ_kg: h,
             mdot_mg_s: md,
           }),
-          () => setWaking(true),
         );
         setSolve(res);
         setPinj(res.cea.pinj_Pa);
@@ -185,7 +185,6 @@ export default function App() {
         setError(e instanceof Error ? e.message : "Solve failed");
       } finally {
         setRunning(false);
-        setWaking(false);
       }
     },
     [mode, pinj, hinj, mdotMg, gas, customMix, geom.d_c_mm, geom.d_t_mm, geom.d_e_mm, geom.nozzle_name],
@@ -214,7 +213,6 @@ export default function App() {
       return;
     }
     setMapStatus("loading");
-    setMapWake(false);
     setMapErr(null);
     const charBase = {
       pinj_ref_Pa: pinj,
@@ -225,12 +223,10 @@ export default function App() {
       d_e_mm: geom.d_e_mm,
       nozzle_name: geom.nozzle_name,
     };
-    const wake = () => setMapWake(true);
-    postCharacteristics({ ...charBase, n_h: 29, hinj_min: HINJ_MJ_MIN, hinj_max: HINJ_MJ_MAX }, wake)
+    postCharacteristics({ ...charBase, n_h: 29, hinj_min: HINJ_MJ_MIN, hinj_max: HINJ_MJ_MAX })
       .catch((e: unknown) => {
-        const status = e instanceof ApiError ? e.status : 0;
-        if (status === 404 || status === 405) throw e;
-        return postCharacteristics({ ...charBase, n_h: 13 }, wake);
+        if (isMissingEndpoint(e) || isTransientWakeError(e)) throw e;
+        return postCharacteristics({ ...charBase, n_h: 13 });
       })
       .then((data) => {
         setCh(data);
@@ -238,8 +234,7 @@ export default function App() {
         setMapStatus("ready");
       })
       .catch((e: unknown) => {
-        const status = e instanceof ApiError ? e.status : 0;
-        if (status === 404 || status === 405) {
+        if (isMissingEndpoint(e)) {
           setMapStatus("updating");
           setMapErr(null);
         } else {
@@ -247,7 +242,6 @@ export default function App() {
           setMapErr(e instanceof Error ? e.message : "Map failed");
         }
       })
-      .finally(() => setMapWake(false));
   };
 
   const heading = `Plasma wind tunnel · ${facility}`;
@@ -289,7 +283,7 @@ export default function App() {
           ))}
         </div>
       )}
-      {(waking || (mapWake && tab === "map")) && <div className="wake">waking chemistry server</div>}
+      {ceaWaitActive && <WaitBar healthOk={ceaWait.healthOk} elapsedS={ceaWait.elapsedS} />}
       {error && tab !== "map" && <div className="err">{error}</div>}
 
       <div className="main">
@@ -332,7 +326,8 @@ export default function App() {
             visible={tab === "plume"}
             solve={solve}
             running={running}
-            waking={waking}
+            healthOk={ceaWait.healthOk}
+            elapsedS={ceaWait.elapsedS}
             dc={geom.d_c_mm}
             dt={geom.d_t_mm}
             de={geom.d_e_mm}
@@ -348,7 +343,8 @@ export default function App() {
             visible={tab === "map"}
             status={mapStatus}
             error={mapErr}
-            waking={mapWake}
+            healthOk={ceaWait.healthOk}
+            elapsedS={ceaWait.elapsedS}
             ch={ch}
             family={family}
             facility={facility}
