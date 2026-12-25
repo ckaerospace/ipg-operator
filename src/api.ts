@@ -1,8 +1,11 @@
 import type { CharacteristicsResponse, Mixture, SolveMode, SolveResponse } from "./types";
+import { CEA_WAIT_FAIL, CEA_WAIT_MS } from "./wait";
 
 export const API_BASE: string = (import.meta.env.VITE_API as string | undefined) ?? "https://ipg-cea-api.onrender.com";
 
 const WAKE_MS = 1400;
+const RETRY_DELAY_MS = 800;
+const RETRY_DELAY_MAX_MS = 4000;
 
 export class ApiError extends Error {
   status: number;
@@ -11,6 +14,18 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+
+export class CeaWaitError extends Error {
+  constructor(message = CEA_WAIT_FAIL) {
+    super(message);
+    this.name = "CeaWaitError";
+  }
+}
+
+export type ApiWaitOpts = {
+  waitMs?: number;
+  retryDelayMs?: number;
+};
 
 async function parseBody(res: Response): Promise<unknown> {
   const text = await res.text();
@@ -32,17 +47,54 @@ function detailMessage(body: unknown): string {
   return "Request failed";
 }
 
-export async function apiFetch<T>(
-  path: string,
-  init: RequestInit,
-  onSlow?: () => void,
-): Promise<T> {
-  const ctrl = new AbortController();
-  const wake = window.setTimeout(() => onSlow?.(), WAKE_MS);
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export function isMissingEndpoint(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 405);
+}
+
+export function isTransientWakeError(err: unknown): boolean {
+  if (err instanceof CeaWaitError) return true;
+  if (err instanceof ApiError) {
+    return err.status === 408 || err.status === 425 || err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504;
+  }
+  if (err instanceof Error && err.name === "AbortError") return true;
+  if (err instanceof TypeError) return true;
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    return (
+      msg.includes("load failed") ||
+      msg.includes("failed to fetch") ||
+      msg.includes("networkerror") ||
+      msg.includes("network request failed") ||
+      msg.includes("fetch failed")
+    );
+  }
+  return false;
+}
+
+export function lastingCeaError(err: unknown): Error {
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 425 && err.status !== 429) {
+    return err;
+  }
+  if (err instanceof ApiError && err.status === 500) {
+    const msg = err.message.trim();
+    if (msg && msg !== "Request failed" && !/^</.test(msg) && msg.length < 240) return err;
+  }
+  if (err instanceof CeaWaitError) return err;
+  return new CeaWaitError();
+}
+
+async function apiFetchOnce<T>(path: string, init: RequestInit, signal: AbortSignal, onSlow?: () => void): Promise<T> {
+  const wake = setTimeout(() => onSlow?.(), WAKE_MS);
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      signal: ctrl.signal,
+      signal,
       headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
     });
     const body = await parseBody(res);
@@ -51,8 +103,42 @@ export async function apiFetch<T>(
     }
     return body as T;
   } finally {
-    window.clearTimeout(wake);
+    clearTimeout(wake);
   }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit,
+  onSlow?: () => void,
+  opts?: ApiWaitOpts,
+): Promise<T> {
+  const waitMs = opts?.waitMs ?? CEA_WAIT_MS;
+  const retryDelayMs = opts?.retryDelayMs ?? RETRY_DELAY_MS;
+  const started = Date.now();
+  let lastErr: unknown;
+  let attempt = 0;
+
+  while (Date.now() - started < waitMs) {
+    attempt += 1;
+    const remaining = waitMs - (Date.now() - started);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), remaining);
+    try {
+      return await apiFetchOnce<T>(path, init, ctrl.signal, onSlow);
+    } catch (e) {
+      lastErr = e;
+      if (!isTransientWakeError(e)) throw e;
+      onSlow?.();
+      const pause = Math.min(RETRY_DELAY_MAX_MS, retryDelayMs * attempt);
+      if (Date.now() - started + pause >= waitMs) break;
+      await delay(pause);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastingCeaError(lastErr);
 }
 
 export type SolveBody = {
@@ -75,13 +161,13 @@ export type SolveBody = {
   probe_Tw_K?: number;
 };
 
-export async function postSolve(body: SolveBody, onSlow?: () => void): Promise<SolveResponse> {
+export async function postSolve(body: SolveBody, onSlow?: () => void, opts?: ApiWaitOpts): Promise<SolveResponse> {
   try {
-    return await apiFetch<SolveResponse>("/api/solve", { method: "POST", body: JSON.stringify(body) }, onSlow);
+    return await apiFetch<SolveResponse>("/api/solve", { method: "POST", body: JSON.stringify(body) }, onSlow, opts);
   } catch (e) {
     if (e instanceof ApiError && e.status === 422 && body.probe_x_m != null) {
       const { probe_x_m: _x, probe_r_mm: _r, probe_Tw_K: _t, ...rest } = body;
-      return apiFetch<SolveResponse>("/api/solve", { method: "POST", body: JSON.stringify(rest) }, onSlow);
+      return apiFetch<SolveResponse>("/api/solve", { method: "POST", body: JSON.stringify(rest) }, onSlow, opts);
     }
     throw e;
   }
@@ -100,10 +186,30 @@ export type CharBody = {
   hinj_max?: number;
 };
 
-export function postCharacteristics(body: CharBody, onSlow?: () => void): Promise<CharacteristicsResponse> {
+export function postCharacteristics(body: CharBody, onSlow?: () => void, opts?: ApiWaitOpts): Promise<CharacteristicsResponse> {
   return apiFetch<CharacteristicsResponse>(
     "/api/characteristics",
     { method: "POST", body: JSON.stringify(body) },
     onSlow,
+    opts,
   );
+}
+
+export async function ceaHealthAnswered(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/health`, { method: "GET", signal });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function watchCeaHealth(signal: AbortSignal, onAwake: () => void, pollMs = 800): Promise<void> {
+  while (!signal.aborted) {
+    if (await ceaHealthAnswered(signal)) {
+      if (!signal.aborted) onAwake();
+      return;
+    }
+    await delay(pollMs);
+  }
 }

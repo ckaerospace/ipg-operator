@@ -56,7 +56,7 @@ https://ipg-operator.onrender.com/?layer=thesis&facility=IPG4|Custom&gas=CO2|cus
 
 The `facility` query key is the selected generator (IPG3 / IPG4 / IPG6-S / Custom). Named gases stay `gas=O2` (etc.). Custom gas is `gas=custom&mix=O2:0.3,He:0.7` (positive fractions only). Custom Dc/Dt/De millimetres are not in the URL; opening `facility=Custom` uses `FACILITY_META.Custom` (37 / 20 / 40 mm). Opening that URL applies the fields and does not auto-Run unless `run=1`. `mdot` is mg/s (same as the API). `probe_x` and `probe_y` are the station in metres. Advanced query keys (`layer=advanced`, `ptank`, `object`, `probe_r`) are ignored.
 
-If the API is asleep, the chrome stays up and the content pane shows **waking chemistry server**.
+If the API is asleep, the chrome stays up and a wait bar shows **Waking CEA server, 12 s** with elapsed seconds until `GET /api/health` succeeds, then **Calculating, 18 s** while the solve or characteristics request is still running. The bar is an activity pulse, not a percent complete. A wake miss (Safari “Load failed”, gateway 502/503) is retried while the bar stays up. If the CEA server still does not answer after about 90 s, the console shows **CEA server did not respond. Try again.**
 
 ## Units
 
